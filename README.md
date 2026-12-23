@@ -73,17 +73,113 @@ no archive found.
 6. To keep a report, add `> report.txt` to a command. Note down what you need
    before shutting down, since the VM forgets its disk changes.
 
-## The attacks, and what stops them
+## Why older extractors are unsafe, and how this one differs
 
-| Attack | Defence |
+The details below come from reading the source of the original `rpatool`. Other
+tools may share the flaws: any extractor that loads the index with Python's
+normal `pickle.loads` has at least Problem 1.
+
+### The root cause: trusting the archive
+
+An RPA file has three parts:
+
+```
+header   "RPA-3.0 <where the index starts> <key>"
+data     the images, sounds and scripts, one after another
+index    "images/cat.png starts at byte 51 and is 1200 bytes long", ...
+```
+
+`rpatool` was written to open archives from normal games, so it believes whatever
+the index says. In a hostile archive, **the attacker writes the index**.
+
+### Problem 1: opening the archive can run code
+
+The index is stored as a Python *pickle*. A pickle looks like saved data, but it
+is really a small program that rebuilds an object, and one of its instructions
+means "call this function".
+
+| Harmless index | Hostile index |
 |---|---|
-| **Code in the index.** The index is a pickle, which can say "call this function". | We never use `pickle.loads()`. We read the instructions as data and carry out only the harmless ones. |
-| **Escaping the folder** with `../../x`, `C:/x` or `/x`. | Such names are refused, and the final path is checked again before writing. |
-| **The `=` trick.** The original treats `C:/x=y` inside an archive as "write y to C:/x". | `=` has no special meaning here. |
-| **Decompression bomb.** A tiny index expands to gigabytes. | Decompression stops at 32 MB. |
-| **Disk filling.** Thousands of entries share the same data. | Limits on total size, and on size compared with the archive. |
-| **Windows tricks**: `NUL.txt`, `a.txt:hidden`, `Cat.png` and `cat.png`. | Refused. |
-| **Terminal tricks.** Names containing codes that hide text on screen. | Shown as visible codes such as `\x1b`. |
+| create a dictionary | find the function `os.system` |
+| add the text `images/cat.png` | add the text `some command` |
+| add the numbers 51 and 1200 | **call the function with that text** |
+
+`pickle.loads()` obeys both. Python's own documentation warns against using it
+on untrusted data.
+
+- **It happens on opening.** The index must be loaded before anything else, so
+  even listing the files triggers the attack.
+- **The code has your rights.** It can read, change or delete your files, or
+  install something.
+- **The key is no protection.** It only scrambles numbers, and it is written in
+  the header.
+
+### Problem 2: files can land anywhere
+
+`rpatool` joins your output folder with the name in the archive, without
+checking it:
+
+| Name in the archive | Where the file can go |
+|---|---|
+| `../../x.exe` | Two folders above the output folder |
+| `/Users/you/x.exe` | A location chosen by the attacker |
+| `C:/x.exe=cat.png` | `C:/x.exe`, because the `ARCHIVE=REAL` option syntax is also applied to names inside the archive |
+
+A program placed in your Startup folder would run at your next login. Existing
+files are also overwritten without asking. So fixing only the pickle problem
+would not be enough.
+
+### Problem 3: no limits
+
+- **Decompression bomb:** a tiny compressed index can expand to gigabytes and
+  fill the memory.
+- **Disk filling:** thousands of entries can point to the same data, so a small
+  archive extracts to a huge size.
+
+### Our approach: check everything, then write
+
+1. **Never run the pickle.** We do not use Python's pickle loader. `pickletools`
+   splits the index into instructions without executing them, like reading a
+   recipe without cooking it. Our code then carries out only those that build
+   text, numbers, lists and dictionaries.
+
+   This is an **allowlist**: we name what is permitted and refuse the rest. A
+   blocklist ("refuse `os.system`") fails as soon as an attacker finds a function
+   you forgot.
+
+   Some honest archives name two harmless functions to store bytes. We recognise
+   those names but do the work ourselves: the real functions are never called.
+2. **Check the contents of the index.** Names must be text, positions must be
+   numbers, and all data must lie inside the archive.
+3. **Check every name.** We refuse `..`, absolute paths, drive letters, and
+   Windows traps such as `NUL.txt`, `a.txt:hidden`, or `Cat.png` alongside
+   `cat.png`. The `=` sign has no special meaning.
+4. **Set limits** on the index size (32 MB), the number of instructions, the
+   number of files and the total extracted size.
+5. **Write cautiously.** One bad entry blocks the whole archive before anything
+   is written. The output folder must be new or empty, nothing is overwritten,
+   and each final path is checked a second time.
+6. **Print cautiously.** Names can contain codes that hide text in a terminal.
+   We show them as visible codes such as `\x1b`.
+
+These layers are independent, so a mistake in one does not automatically open the
+door. `--test`, `--list` and `--extract` all use the same checks, so testing an
+archive is not itself a risk.
+
+### What it does not protect against
+
+- **The extracted files.** `.exe`, `.py` and `.rpyc` files can still be hostile
+  when run. `.rpyc` files also contain pickles, so a decompiler may have
+  Problem 1 all over again.
+- **The game itself.** Starting an untrusted game runs its code, however safely
+  its archives were extracted.
+- **Hostile images or videos** that exploit a bug in the program you open them
+  with. This is rarer, but file contents are not inspected.
+- **Unknown bugs in this tool or in Python.** The tests cover known attacks,
+  which is not proof that no others exist.
+
+That is why a virtual machine is still worthwhile: the tool blocks the known
+attacks, and the VM limits the damage if something gets through.
 
 ## Code tour
 
@@ -109,8 +205,7 @@ no archive found.
 ## Limits
 
 - Games with a customised RPA format are reported `INVALID`, not guessed at.
-- No tool can promise to be perfect. For files you really distrust, keep using
-  the virtual machine.
+- See also "What it does not protect against" above.
 
 ## Credit
 
