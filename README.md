@@ -230,3 +230,7 @@ attacks, and the VM limits the damage if something gets through.
 
 Format knowledge comes from the original
 [rpatool](https://codeberg.org/shiz/rpatool) by Shiz and from Ren'Py.
+
+## Licence
+
+[MIT](LICENSE): free to use, change and share, without warranty.
