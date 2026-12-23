@@ -7,6 +7,12 @@ rpaextract_hardened.py - list, test and extract Ren'Py archives (.rpa) you do NO
     python rpaextract_hardened.py -x game.rpa -o out_folder   extract
     python rpaextract_hardened.py -t -r games_folder          same, for a whole folder tree
 
+On Windows you can also drag .rpa files onto the .exe: each safe archive is
+extracted into a new folder beside it.
+
+Nothing is extracted before you say yes: a y/N question in a terminal, or a
+small window after drag and drop.
+
 WHAT IS AN RPA FILE?
     +----------------------+
     | header (one line)    |  "RPA-3.0 <index position> <key>"
@@ -36,7 +42,7 @@ MAP OF THIS FILE
     6. check_archive(): puts steps 2 to 5 together
     7. Extracting
     8. Searching folders (--recursive)
-    9. The command line
+    9. The command line, and drag and drop
 """
 
 import argparse
@@ -76,6 +82,10 @@ OK = "OK"                   # nothing wrong found in the archive's structure
 INVALID = "INVALID"         # damaged, or a format we do not support
 SUSPICIOUS = "SUSPICIOUS"   # breaks a rule, but it could be innocent
 HOSTILE = "HOSTILE"         # clear signs of an attack
+
+# Two more results, which only exist when extracting.
+FAILED = "FAILED"           # passed the checks, but could not be written
+SKIPPED = "SKIPPED"         # passed the checks, but the user said no
 
 # If an archive has several problems, the most serious one gives the verdict.
 SEVERITY = {OK: 0, INVALID: 1, SUSPICIOUS: 2, HOSTILE: 3}
@@ -762,7 +772,7 @@ def find_archives(root):
 
 
 # ============================================================================
-# 9. THE COMMAND LINE
+# 9. THE COMMAND LINE, AND DRAG AND DROP
 # ============================================================================
 
 # Terminals change colour when they receive special codes: "ESC[91m" means
@@ -867,6 +877,8 @@ def build_parser():
     parser.add_argument("-r", "--recursive", action="store_true",
                         help="process every archive in a folder tree")
     parser.add_argument("-o", "--output", help="new or empty folder for --extract")
+    parser.add_argument("-y", "--yes", action="store_true",
+                        help="extract without asking for confirmation (for scripts)")
     parser.add_argument("--max-gb", type=float, default=DEFAULT_MAX_GB,
                         help="largest total size to extract, in GB (default: %(default)s)")
     return parser
@@ -884,6 +896,8 @@ def check_usage(parser, args):
         parser.error("--extract needs an output folder: -o FOLDER")
     if args.output and not args.extract:
         parser.error("--output only works with --extract")
+    if args.yes and not args.extract:
+        parser.error("--yes only works with --extract")
     if args.extract:
         if not is_new_or_empty(args.output):
             parser.error("the output folder must be new or empty")
@@ -895,7 +909,216 @@ def check_usage(parser, args):
                 parser.error("the output folder must not be inside the scanned folder")
 
 
+def started_from_explorer():
+    """True if the program has a console window of its own.
+
+    After a double-click or a drop, Windows opens a new console just for us. In
+    a terminal we share the console with the shell (PowerShell, cmd...), so
+    more programs are attached to it. We can count for up to two ourselves:
+    the PyInstaller .exe and python.exe both start a second process.
+    """
+    if os.name != "nt":
+        return False
+    import ctypes
+    process_ids = (ctypes.c_uint32 * 8)()
+    count = ctypes.WinDLL("kernel32").GetConsoleProcessList(process_ids, 8)
+    return 1 <= count <= 2               # 0 means: no console at all
+
+
+def ask_in_terminal(question):
+    """Ask a y/N question. Only a clear yes counts: Enter alone means no."""
+    # We write to stderr so that the question stays visible when the normal
+    # output goes to a file (> report.txt).
+    sys.stdout.flush()
+    print(f"\n{question}\nExtract? (y/N) ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = input()
+    except EOFError:                     # nobody can answer, for example in a script
+        print(file=sys.stderr)
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+def ask_in_window(question):
+    """Ask in a small window with Yes and No buttons. No is preselected."""
+    try:
+        import tkinter
+        from tkinter import messagebox
+        root = tkinter.Tk()
+    except Exception:
+        # No tkinter (it is missing from portable Python), or no way to open a
+        # window. The question is still asked, just in the terminal.
+        return ask_in_terminal(question)
+    try:
+        root.withdraw()                  # hide tkinter's empty main window
+        root.attributes("-topmost", True)    # show the question above the others
+        return messagebox.askyesno("rpaextract_hardened", question + "\n\nExtract?",
+                                   default=messagebox.NO, parent=root)
+    finally:
+        root.destroy()
+
+
+def make_question(ready, refused):
+    """Describe what is about to happen. ready is [(report, folder), ...]."""
+    size = human_size(sum(report.total_size for report, _ in ready))
+    files = sum(len(report.entries) for report, _ in ready)
+    lines = [f"{len(ready)} archive(s) passed every check: {files} files, {size}."]
+    if refused:
+        lines.append(f"{refused} archive(s) refused, they will NOT be extracted.")
+    lines.append("")
+    for report, folder in ready[:8]:     # keep the window small
+        lines.append(f"{safe_text(os.path.basename(report.path), 80)}")
+        lines.append(f"    to {safe_text(os.path.abspath(folder), 300)}")
+    if len(ready) > 8:
+        lines.append(f"... and {len(ready) - 8} more")
+    return "\n".join(lines)
+
+
+def process_archives(archives, action, max_bytes, choose_folder=None, confirm=None):
+    """Check every archive, then list or extract the ones that are OK.
+
+    action is "list", "test" or "extract". The last two arguments are functions
+    used for extracting: choose_folder(path) answers where an archive goes, and
+    confirm(question) answers True if the user agrees.
+    Returns [(status, path, main reason), ...].
+    """
+    results = []
+    ready = []                   # what to extract: [(report, folder), ...]
+
+    # Step 1: check everything. Nothing is written.
+    for path in archives:
+        report = check_archive(path, max_bytes)
+        reason = ""
+        if report.issues:
+            # The most serious problem, and how many others there are.
+            reason = max(report.issues, key=lambda issue: SEVERITY[issue[0]])[1]
+            if len(report.issues) > 1:
+                reason += f" (+{len(report.issues) - 1} more)"
+        print_report(report)
+
+        if report.verdict != OK:
+            if action != "test":
+                print_red("    refused")
+        elif action == "list":
+            for entry in report.entries:
+                print(f"    {entry.size:>12}  {safe_text(entry.name, MAX_NAME_LENGTH)}")
+        elif action == "extract":
+            ready.append((report, choose_folder(path)))
+            continue                     # its result is only known after step 3
+        results.append((report.verdict, path, reason))
+
+    if not ready:
+        return results
+
+    # Step 2: ask, once for all the archives.
+    if not confirm(make_question(ready, refused=len(results))):
+        print("\nNothing was extracted.")
+        return results + [(SKIPPED, report.path, "") for report, _ in ready]
+
+    # Step 3: extract.
+    print()
+    remaining = max_bytes                # the size limit is also for the whole run
+    for report, folder in ready:
+        name = safe_text(report.path, 500)
+        try:
+            if report.total_size > remaining:
+                raise OSError("size limit for the whole run reached (see --max-gb)")
+            extract_archive(report, folder)
+            remaining -= report.total_size
+            print(f"{name}\n    extracted to {safe_text(folder, 500)}")
+            results.append((OK, report.path, ""))
+        except OSError as error:
+            reason = "extraction missing or incomplete: " + safe_text(error, 500)
+            print_red(f"{name}\n    FAILED, {reason}")
+            results.append((FAILED, report.path, reason))
+    return results
+
+
+def print_summary(results, short_name):
+    """Totals and problem table. short_name turns a path into a shorter name."""
+    print("\nSUMMARY")
+    counts = Counter(status for status, _, _ in results)
+    print(f"{len(results)} archives: "
+          + ", ".join(f"{count} {status}" for status, count in counts.items()))
+    problems = [(status, safe_text(short_name(path), 500), reason)
+                for status, path, reason in results if status not in (OK, SKIPPED)]
+    if problems:
+        print("\nArchives with problems:")
+        print_problem_table(problems)
+    else:
+        print("No problems found.")
+
+
+def exit_code(results):
+    return 0 if all(status == OK for status, _, _ in results) else 1
+
+
+def new_folder_beside(path):
+    """Where to extract a dropped archive: C:\\games\\x.rpa_extracted
+
+    If that name is taken we try "x.rpa_extracted (2)", then (3)... Always
+    using a brand new folder means we can never mix with or replace files.
+    """
+    wanted = os.path.abspath(path) + "_extracted"
+    folder = wanted
+    number = 2
+    while os.path.lexists(folder):
+        folder = f"{wanted} ({number})"
+        number += 1
+    return folder
+
+
+def wait_for_enter():
+    """Keep the window open: Windows closes it when the program ends."""
+    if started_from_explorer():
+        try:
+            input("\nPress Enter to close this window...")
+        except (EOFError, KeyboardInterrupt):
+            pass
+
+
+def main_drag_and_drop(paths):
+    """Extract each dropped archive beside itself, if it is safe and confirmed.
+
+    When files are dropped on an .exe, Windows starts it with their paths as
+    arguments, exactly as if you had typed: rpaextract_hardened.exe C:\\x.rpa
+    If you really typed that, we ask in the terminal instead of in a window.
+    """
+    confirm = ask_in_window if started_from_explorer() else ask_in_terminal
+    try:
+        archives = []
+        for path in paths:
+            if os.path.isdir(path):
+                print_red(f"{safe_text(path, 500)} is a folder: drop .rpa files, or use "
+                          "the options -x -r in a terminal")
+                return 2
+            # Version 1 is a pair of files. Whichever half was dropped (or
+            # both), we need the index: game.rpi.
+            try:
+                if is_v1_data(path):
+                    stem = os.path.splitext(path)[0]
+                    path = stem + (".rpi" if os.path.isfile(stem + ".rpi") else ".RPI")
+            except OSError:
+                pass                     # check_archive will report the error
+            if path not in archives:
+                archives.append(path)
+
+        results = process_archives(archives, "extract", DEFAULT_MAX_GB * GB,
+                                   new_folder_beside, confirm)
+        if len(results) > 1:
+            print_summary(results, os.path.basename)
+        if any(status == OK for status, _, _ in results):
+            print("\nThe extracted files are not checked: be careful before running any.")
+        return exit_code(results)
+    finally:
+        # "finally" runs in every case, even after an unexpected error.
+        wait_for_enter()
+
+
 def main(arguments=None):
+    if arguments is None:
+        arguments = sys.argv[1:]         # what was typed after the program name
+
     # Show characters the terminal cannot display as codes, do not crash.
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
@@ -907,9 +1130,18 @@ def main(arguments=None):
         return 2
 
     parser = build_parser()
+
+    if not arguments:                    # for example a double-click on the .exe
+        parser.print_help()
+        print("\nOr drag .rpa files onto this program to extract them.")
+        wait_for_enter()
+        return 2
+    if not any(argument.startswith("-") for argument in arguments):
+        return main_drag_and_drop(arguments)     # only paths, no options
+
     args = parser.parse_args(arguments)
     check_usage(parser, args)
-    max_bytes = int(args.max_gb * GB)
+    action = "list" if args.list else "test" if args.test else "extract"
 
     if args.recursive:
         archives, warnings = find_archives(args.path)
@@ -921,62 +1153,27 @@ def main(arguments=None):
     else:
         archives = [args.path]
 
-    results = []                 # (status, path, main reason) for the summary
-    remaining = max_bytes        # --max-gb is also the limit for the whole run
+    def short_name(path):
+        return os.path.relpath(path, args.path)
 
-    for path in archives:
-        report = check_archive(path, max_bytes)
-        status = report.verdict
-        reason = ""
-        if report.issues:
-            # The most serious problem, and how many others there are.
-            reason = max(report.issues, key=lambda issue: SEVERITY[issue[0]])[1]
-            if len(report.issues) > 1:
-                reason += f" (+{len(report.issues) - 1} more)"
-        print_report(report)
+    def choose_folder(path):
+        if args.recursive:
+            # games\a\x.rpa  ->  output\a\x.rpa_extracted
+            return os.path.join(args.output, short_name(path) + "_extracted")
+        return args.output
 
-        if status == OK and args.list:
-            for entry in report.entries:
-                print(f"    {entry.size:>12}  {safe_text(entry.name, MAX_NAME_LENGTH)}")
+    def confirm(question):
+        return args.yes or ask_in_terminal(question)
 
-        elif status == OK and args.extract:
-            folder = args.output
-            if args.recursive:
-                # games\a\x.rpa  ->  output\a\x.rpa_extracted
-                relative = os.path.relpath(path, args.path)
-                folder = os.path.join(args.output, relative + "_extracted")
-            try:
-                if report.total_size > remaining:
-                    raise OSError("size limit for the whole run reached (see --max-gb)")
-                extract_archive(report, folder)
-                remaining -= report.total_size
-                print(f"    extracted to {safe_text(folder, 500)}")
-            except OSError as error:
-                status = "FAILED"
-                reason = "extraction missing or incomplete: " + safe_text(error, 500)
-                print_red(f"    FAILED, {reason}")
-        elif status != OK and not args.test:
-            print_red("    refused")
-        results.append((status, path, reason))
+    results = process_archives(archives, action, int(args.max_gb * GB),
+                               choose_folder, confirm)
 
     if args.recursive:
-        print("\nSUMMARY")
-        counts = Counter(status for status, _, _ in results)
-        print(f"{len(results)} archives: "
-              + ", ".join(f"{count} {status}" for status, count in counts.items()))
-        problems = [(status, safe_text(os.path.relpath(path, args.path), 500), reason)
-                    for status, path, reason in results if status != OK]
-        if problems:
-            print("\nArchives with problems:")
-            print_problem_table(problems)
-        else:
-            print("No problems found.")
-
+        print_summary(results, short_name)
     if args.test and any(status == OK for status, _, _ in results):
         print("\nOK means the archive is safe to EXTRACT with this tool. It does not mean\n"
               "that the game or the files inside are safe to RUN.")
-
-    return 0 if all(status == OK for status, _, _ in results) else 1
+    return exit_code(results)
 
 
 # This is true only when the file is started directly, not when it is imported

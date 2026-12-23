@@ -23,11 +23,26 @@ Add `-r` (`--recursive`) and give a folder to process every archive inside it:
 .\rpatool_venv\Scripts\python.exe rpaextract_hardened.py -x -r C:\games -o C:\extracted
 ```
 
+- Before extracting, the tool shows what passed the checks and asks `(y/N)`. Only
+  `y` or `yes` continues. For scripts, `-y` (`--yes`) skips the question; the
+  safety checks still apply.
 - The output folder must be new or empty. Nothing is ever overwritten.
 - With `-r`, `C:\games\a\x.rpa` goes to `C:\extracted\a\x.rpa_extracted\`.
 - `--max-gb 50` raises the size limit (20 GB by default, for the whole run).
 
 If `rpatool_venv` is missing: `python -m venv rpatool_venv`
+
+### Drag and drop (Windows)
+
+Build the `.exe` with `pyinstaller rpaextract_hardened.spec`. It appears in `dist`.
+Then drag one or more `.rpa` files onto it in Explorer:
+
+- Every check runs first. Then a window lists the `OK` archives and asks for
+  confirmation. "No" is preselected. If no archive is `OK`, there is nothing to
+  confirm: the console shows why.
+- `C:\games\x.rpa` goes to a new folder beside it, `C:\games\x.rpa_extracted\`.
+  If that name is taken, ` (2)` is added, so existing files are never touched.
+- The window stays open until you press Enter.
 
 ### Verdicts
 
@@ -39,13 +54,14 @@ If `rpatool_venv` is missing: `python -m venv rpatool_venv`
 | `INVALID` | Damaged, incomplete or unsupported format |
 
 Only `OK` archives are listed or extracted. During extraction, `FAILED` means
-something else went wrong, such as a full disk.
+something else went wrong, such as a full disk, and `SKIPPED` that you answered
+no.
 
 Problems are shown in red. With `-r`, a table at the end lists every archive
 that is not `OK`, most serious first. Colours are left out automatically when
 you save the output to a file.
 
-Exit codes: `0` all OK, `1` at least one refused or failed, `2` wrong usage or
+Exit codes: `0` all OK, `1` at least one refused, failed or skipped, `2` wrong usage or
 no archive found.
 
 > **`OK` means safe to extract with this tool, not safe to run.** The `.exe`,

@@ -54,10 +54,18 @@ class ToolTest(unittest.TestCase):
             file.write(content)
         return path
 
-    def run_tool(self, *arguments):
-        """Run the tool, return (exit code, printed text)."""
+    def run_tool(self, *arguments, answer=True, explorer=False):
+        """Run the tool, return (exit code, printed text).
+
+        answer replaces the user's reply to the confirmation question.
+        explorer=True pretends that files were dropped on the .exe.
+        """
         printed = io.StringIO()
-        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed), \
+                mock.patch.object(rpa, "wait_for_enter") as self.wait, \
+                mock.patch.object(rpa, "started_from_explorer", return_value=explorer), \
+                mock.patch.object(rpa, "ask_in_terminal", return_value=answer) as self.terminal, \
+                mock.patch.object(rpa, "ask_in_window", return_value=answer) as self.window:
             try:
                 code = rpa.main(list(arguments))
             except SystemExit as stop:       # argparse stops this way
@@ -301,12 +309,116 @@ class Usage(ToolTest):
 
     def test_wrong_options(self):
         path = self.write("good.rpa", samples.build_normal_archive(FILES))
-        for arguments in ([path], ["-t", "-x", path], ["-x", path], ["-t", self.work],
+        for arguments in ([], ["-t", "-x", path], ["-x", path], ["-t", self.work],
                           ["-t", "-r", path], ["-t", path, "-o", self.out],
                           ["-t", self.path("missing.rpa")], ["-t", path, "--max-gb", "nan"],
                           ["-x", "-r", self.work, "-o", self.path("inside")]):
             with self.subTest(arguments=arguments):
                 self.assertEqual(self.run_tool(*arguments)[0], 2)
+
+
+class DragAndDrop(ToolTest):
+    """Windows gives the dropped paths as arguments, without any option."""
+
+    def test_extracts_beside_the_archive(self):
+        path = self.write("games/x.rpa", samples.build_normal_archive(FILES))
+        self.write("games/script.rpyc", b"must not change")
+        for folder in ("x.rpa_extracted", "x.rpa_extracted (2)"):
+            code, printed = self.run_tool(path, explorer=True)
+            self.assertEqual(code, 0, printed)
+            self.window.assert_called_once()     # asked in a window...
+            self.terminal.assert_not_called()    # ...and not in the terminal
+            self.wait.assert_called_once()       # the window stays open
+            self.assertEqual(self.read_tree(self.path("games", folder)), FILES)
+        self.assertEqual(self.read_tree(self.path("games"))["script.rpyc"], b"must not change")
+
+    def test_bad_archives_are_refused(self):
+        for name, content in samples.make_samples().items():
+            if not name.startswith("OK"):
+                with self.subTest(name):
+                    path = self.write("games/" + name, content)
+                    before = self.read_tree(os.path.dirname(self.work))
+                    code, printed = self.run_tool(path, explorer=True)
+                    self.assertEqual(code, 1)
+                    self.window.assert_not_called()      # nothing to confirm
+                    self.assertIn("refused", printed)
+                    self.wait.assert_called_once()
+                    self.assertEqual(before, self.read_tree(os.path.dirname(self.work)))
+                    self.assertFalse(os.path.exists(path + "_extracted"))
+
+    def test_several_files(self):
+        good = self.write("good.rpa", samples.build_normal_archive(FILES))
+        bad = self.write("bad.rpa", samples.build_normal_archive({"../x": b"x"}))
+        code, printed = self.run_tool(bad, good)
+        self.assertEqual(code, 1)
+        self.assertIn("1 HOSTILE, 1 OK", printed)
+        self.assertEqual(self.read_tree(good + "_extracted"), FILES)
+
+    def test_version_1_either_half(self):
+        index = self.write("old.rpi", zlib.compress(pickle.dumps({"o": [(0, 3)]}, 2)))
+        data = self.write("old.rpa", b"old")
+        code, printed = self.run_tool(data, index)
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.read_tree(index + "_extracted"), {"o": b"old"})
+        self.assertEqual(sorted(os.listdir(self.work)), ["old.rpa", "old.rpi", "old.rpi_extracted"])
+
+    def test_folder_or_missing_file(self):
+        self.assertEqual(self.run_tool(self.work)[0], 2)
+        self.assertEqual(self.run_tool(self.path("missing.rpa"))[0], 1)
+
+
+class Confirmation(ToolTest):
+    def setUp(self):
+        super().setUp()
+        self.good = self.write("games/good.rpa", samples.build_normal_archive(FILES))
+
+    def test_no_means_nothing_is_written(self):
+        before = self.read_tree(self.work)
+        for arguments, explorer in ((["-x", self.good, "-o", self.out], False),
+                                    (["-x", "-r", self.path("games"), "-o", self.out], False),
+                                    ([self.good], False), ([self.good], True)):
+            with self.subTest(arguments=arguments, explorer=explorer):
+                code, printed = self.run_tool(*arguments, answer=False, explorer=explorer)
+                self.assertEqual(code, 1)
+                self.assertIn("Nothing was extracted", printed)
+                self.assertEqual(before, self.read_tree(self.work))
+                self.assertFalse(os.path.exists(self.out))
+                self.assertFalse(os.path.exists(self.good + "_extracted"))
+
+    def test_asks_once_and_describes_everything(self):
+        self.write("games/two.rpa", samples.build_normal_archive(FILES))
+        self.write("games/bad.rpa", samples.build_normal_archive({"../x": b"x"}))
+        self.run_tool("-x", "-r", self.path("games"), "-o", self.out)
+        self.terminal.assert_called_once()
+        question = self.terminal.call_args.args[0]
+        self.assertIn("2 archive(s) passed", question)
+        self.assertIn("1 archive(s) refused", question)
+        self.assertNotIn("bad.rpa", question)
+
+    def test_yes_option_and_no_question_for_test_or_list(self):
+        for arguments in (["-x", self.good, "-o", self.out, "-y"], ["-t", self.good],
+                          ["-l", self.good]):
+            self.assertEqual(self.run_tool(*arguments, answer=False)[0], 0)
+            self.terminal.assert_not_called()
+        self.assertEqual(self.read_tree(self.out), FILES)
+        self.assertEqual(self.run_tool("-t", self.good, "-y")[0], 2)
+
+    def test_terminal_answers(self):
+        cases = {"y": True, "Y": True, " yes ": True, "": False, "n": False, "maybe": False}
+        for typed, expected in cases.items():
+            with self.subTest(typed), mock.patch("builtins.input", return_value=typed), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertIs(rpa.ask_in_terminal("?"), expected)
+        with mock.patch("builtins.input", side_effect=EOFError), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertIs(rpa.ask_in_terminal("?"), False)
+
+    def test_window_missing_falls_back_to_terminal(self):
+        # None in sys.modules makes "import tkinter" fail, as in portable Python.
+        with mock.patch.dict(sys.modules, {"tkinter": None}), \
+                mock.patch.object(rpa, "ask_in_terminal", return_value=False) as terminal:
+            self.assertIs(rpa.ask_in_window("?"), False)
+            terminal.assert_called_once()
 
 
 class Recursive(ToolTest):
