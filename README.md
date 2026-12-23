@@ -217,14 +217,14 @@ attacks, and the VM limits the damage if something gets through.
 The question here is not whether these tools are honest (nothing suspicious was
 seen in any of them), but whether they survive a **hostile archive**. Checked in
 December 2026, by reading the source at the commit shown. `unrpa` was also run on
-two of the harmless samples from `make_test_samples.py`, and RPAExtractorCSharp on
-all of them. The samples with `renpy` in their name are built in Ren'Py's own
+two of the harmless samples from `make_test_samples.py`, and RPAExtractorCSharp and
+the in-browser extractor on all of them. The samples with `renpy` in their name are built in Ren'Py's own
 style. "Tested" marks what was seen in these runs.
 
 | | [rpatool][1] `2380bbe` | [unrpa][2] `005b10a` | [im7mortal/unrpa][3], in the browser `afd1c53` | [RPAExtractorCSharp][4] `91a4564` | This tool |
 |---|---|---|---|---|---|
 | An archive can run code | **Yes** | **Yes** (tested) | No way found | No way found | No way found |
-| Files can land outside the folder | **Yes** | **Yes** (tested) | Blocked by the browser's rules | **Yes** (tested) | Blocked |
+| Files can land outside the folder | **Yes** | **Yes** (tested) | Blocked by the browser's rules (tested), but see ZIP below | **Yes** (tested) | Blocked |
 | Existing files can be overwritten | Yes | Yes | Yes, in the chosen folder | Yes | No |
 | Limits against bombs | None | None | None found | None (tested) | Yes |
 | Reports hostile archives | No | No | No | No | Yes |
@@ -238,10 +238,23 @@ style. "Tested" marks what was seen in these runs.
   the code in the sample.
 - **The in-browser extractor is a good alternative** for RPA-3.0, the only version
   it reads. Functions named in the pickle become inert placeholders, and it runs
-  inside the browser's sandbox, which is far better tested than this tool. When it
-  saves a ZIP, unsafe names are copied into it, so your unzip program must handle
-  them. The command-line version of the same project does not have the browser's
-  protection and does not check paths.
+  inside the browser's sandbox, which is far better tested than this tool. In our
+  tests, no sample ran code or wrote outside the chosen folder.
+  - **Use Chrome or Edge**, where it writes to a folder: the browser refuses `../`
+    names. In other browsers it saves a ZIP, and there `../x`, `/x` and `C:/x`
+    names are kept as they are, so your unzip program must handle them.
+  - It gives no warning that an archive is hostile.
+  - It rejected our decompression bomb at once, but we saw no size limit in its
+    code.
+  - Normal RPA-3.0 archives came out identical. The exception is archives that keep
+    the first bytes of each file in the index (`OK_with_prefix.rpa`): those files
+    came out wrong, without a warning.
+  - The command-line version of the same project does not have the browser's
+    protection and does not check paths. We only read its code.
+
+  We tested the public site in Chrome 159, driven by a script. The folder was a
+  private one inside the browser, not a real one on disk, and the ZIP mode ran in
+  Chrome set up to look like a browser without folder access.
 - **RPAExtractorCSharp** never interprets the pickle, but does not check the file
   names it finds: a `../` name was written outside the output folder. The
   decompression bomb sample was still running after 40 seconds, when we stopped it.
