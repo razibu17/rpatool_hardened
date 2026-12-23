@@ -217,14 +217,16 @@ attacks, and the VM limits the damage if something gets through.
 The question here is not whether these tools are honest (nothing suspicious was
 seen in any of them), but whether they survive a **hostile archive**. Checked in
 December 2026, by reading the source at the commit shown. `unrpa` was also run on
-two of the harmless samples from `make_test_samples.py`.
+two of the harmless samples from `make_test_samples.py`, and RPAExtractorCSharp on
+all of them, plus five archives made in Ren'Py's own style. "Tested" marks what
+was seen in these runs.
 
 | | [rpatool][1] `2380bbe` | [unrpa][2] `005b10a` | [im7mortal/unrpa][3], in the browser `afd1c53` | [RPAExtractorCSharp][4] `91a4564` | This tool |
 |---|---|---|---|---|---|
 | An archive can run code | **Yes** | **Yes** (tested) | No way found | No way found | No way found |
-| Files can land outside the folder | **Yes** | **Yes** (tested) | Blocked by the browser's rules | **Yes** | Blocked |
+| Files can land outside the folder | **Yes** | **Yes** (tested) | Blocked by the browser's rules | **Yes** (tested) | Blocked |
 | Existing files can be overwritten | Yes | Yes | Yes, in the chosen folder | Yes | No |
-| Limits against bombs | None | None | None found | None | Yes |
+| Limits against bombs | None | None | None found | None (tested) | Yes |
 | Reports hostile archives | No | No | No | No | Yes |
 
 [1]: https://codeberg.org/shiz/rpatool
@@ -241,7 +243,19 @@ two of the harmless samples from `make_test_samples.py`.
   them. The command-line version of the same project does not have the browser's
   protection and does not check paths.
 - **RPAExtractorCSharp** never interprets the pickle, but does not check the file
-  names it finds.
+  names it finds: a `../` name was written outside the output folder. The
+  decompression bomb sample was still running after 40 seconds, when we stopped it.
+
+  It also had trouble with normal archives. It finds files by looking for the text
+  `Made with Ren'Py.`, which Ren'Py writes between them, not by using the positions
+  in the index. In our tests:
+  - archives without that text gave no files, and no error message;
+  - when the files were not stored in alphabetical order, some contents were
+    saved under the wrong names;
+  - the last file had extra bytes at its end (the archive's index).
+
+  We compiled its two source files, unmodified, with a one-line launcher for .NET
+  Framework 4.8. The project's own `rpaext.exe` was not tested and may differ.
 
 This comparison was made by the authors of this tool, which is new and has had no
 independent review. The other projects may have changed since. If something here
