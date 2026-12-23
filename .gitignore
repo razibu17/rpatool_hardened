@@ -1,0 +1,14 @@
+# Files that git should not track: they can all be recreated.
+
+# Python virtual environment and caches
+rpatool_venv/
+__pycache__/
+
+# Output of PyInstaller (the .exe)
+build/
+dist/
+
+# Archives: samples come from make_test_samples.py, and real ones may be hostile
+samples/
+*.rpa
+*.rpi
