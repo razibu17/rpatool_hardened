@@ -62,6 +62,27 @@ def build_normal_archive(files, version="3.0", protocol=2, prefix_size=None):
     return build_archive(pickle.dumps(index, protocol), data, version)
 
 
+# Ren'Py itself writes this text before every file. It is not needed, since the
+# index says where each file starts, but some extractors search for it.
+RENPY_MARKER = b"Made with Ren'Py."
+
+
+def build_renpy_style_archive(files):
+    """Build an RPA-3.0 archive the way Ren'Py does, with its marker text.
+
+    files is a list [(name, content), ...]. They are stored in that order.
+    """
+    start = header_size("3.0")
+    data = b""
+    index = {}
+    for name, content in files:
+        data += RENPY_MARKER
+        # The empty prefix (b"") is also what Ren'Py writes.
+        index[name] = [((start + len(data)) ^ KEY, len(content) ^ KEY, b"")]
+        data += content
+    return build_archive(pickle.dumps(index, 2), data)
+
+
 class CallsFunction:
     """When pickled, becomes the instruction "call this function".
 
@@ -75,6 +96,24 @@ class CallsFunction:
 
     def __reduce__(self):
         return self.function, self.arguments
+
+
+def renpy_style_samples():
+    """Return {file name: [(name, content), ...]}, see build_renpy_style_archive()."""
+    text_a = ("a.txt", b"text of a\r\n")
+    text_b = ("b.txt", b"text of b\nline 2\n")
+    # Not a real picture: the first bytes of a PNG, then every possible byte.
+    picture = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 80
+    small = b"rpa test sample: this file is in the wrong place\n"
+    return {
+        "OK_renpy_alphabetical.rpa": [text_a, text_b, ("images/cat.png", picture)],
+        "OK_renpy_other_order.rpa": [("images/cat.png", picture), text_b, text_a],
+        "OK_renpy_image_not_last.rpa": [("a.png", picture), text_b],
+        "HOSTILE_renpy_parent_folder.rpa": [
+            ("../rpa_sample_escaped.txt", small), ("z.txt", b"normal file\n")],
+        "HOSTILE_renpy_equals_trick.rpa": [
+            ("C:/Users/Public/rpa_sample_escaped.txt=a.txt", small)],
+    }
 
 
 def make_samples():
@@ -105,6 +144,9 @@ def make_samples():
         "INVALID_cut_off.rpa": build_normal_archive(normal)[:-20],
         "INVALID_not_an_archive.rpa": b"this is just text\n",
     }
+
+    for name, files in renpy_style_samples().items():
+        samples[name] = build_renpy_style_archive(files)
 
     # Version 1 is a pair of files: the index (.rpi) and the data (.rpa).
     # The .rpa half has no header, so it is not tested on its own.

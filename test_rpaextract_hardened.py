@@ -115,6 +115,13 @@ class GoodArchives(ToolTest):
                         self.assert_extracts(samples.build_normal_archive(
                             FILES, version, protocol, prefix), FILES)
 
+    def test_renpy_style_archives(self):
+        for name, files in samples.renpy_style_samples().items():
+            if name.startswith("OK"):
+                with self.subTest(name):
+                    self.out = self.path("out_" + name)
+                    self.assert_extracts(samples.build_renpy_style_archive(files), dict(files))
+
     def test_version_1_pair(self):
         self.write("old.rpa", b"firstsecond")
         path = self.write("old.rpi", zlib.compress(pickle.dumps(

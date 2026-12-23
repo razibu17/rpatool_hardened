@@ -218,8 +218,8 @@ The question here is not whether these tools are honest (nothing suspicious was
 seen in any of them), but whether they survive a **hostile archive**. Checked in
 December 2026, by reading the source at the commit shown. `unrpa` was also run on
 two of the harmless samples from `make_test_samples.py`, and RPAExtractorCSharp on
-all of them, plus five archives made in Ren'Py's own style. "Tested" marks what
-was seen in these runs.
+all of them. The samples with `renpy` in their name are built in Ren'Py's own
+style. "Tested" marks what was seen in these runs.
 
 | | [rpatool][1] `2380bbe` | [unrpa][2] `005b10a` | [im7mortal/unrpa][3], in the browser `afd1c53` | [RPAExtractorCSharp][4] `91a4564` | This tool |
 |---|---|---|---|---|---|
