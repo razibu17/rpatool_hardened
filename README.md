@@ -105,7 +105,8 @@ no archive found.
 
 The details below come from reading the source of the original `rpatool`. Other
 tools may share the flaws: any extractor that loads the index with Python's
-normal `pickle.loads` has at least Problem 1.
+normal `pickle.loads` has at least Problem 1. See the
+[comparison](#comparison-with-other-extractors) below.
 
 ### The root cause: trusting the archive
 
@@ -210,6 +211,41 @@ archive is not itself a risk.
 
 That is why a virtual machine is still worthwhile: the tool blocks the known
 attacks, and the VM limits the damage if something gets through.
+
+## Comparison with other extractors
+
+The question here is not whether these tools are honest (nothing suspicious was
+seen in any of them), but whether they survive a **hostile archive**. Checked in
+December 2026, by reading the source at the commit shown. `unrpa` was also run on
+two of the harmless samples from `make_test_samples.py`.
+
+| | [rpatool][1] `2380bbe` | [unrpa][2] `005b10a` | [im7mortal/unrpa][3], in the browser `afd1c53` | [RPAExtractorCSharp][4] `91a4564` | This tool |
+|---|---|---|---|---|---|
+| An archive can run code | **Yes** | **Yes** (tested) | No way found | No way found | No way found |
+| Files can land outside the folder | **Yes** | **Yes** (tested) | Blocked by the browser's rules | **Yes** | Blocked |
+| Existing files can be overwritten | Yes | Yes | Yes, in the chosen folder | Yes | No |
+| Limits against bombs | None | None | None found | None | Yes |
+| Reports hostile archives | No | No | No | No | Yes |
+
+[1]: https://codeberg.org/shiz/rpatool
+[2]: https://github.com/Lattyware/unrpa
+[3]: https://github.com/im7mortal/unrpa
+[4]: https://github.com/SolicenTEAM/RPAExtractorCSharp
+
+- **unrpa** has the same two main flaws as `rpatool`. Even listing the files ran
+  the code in the sample.
+- **The in-browser extractor is a good alternative** for RPA-3.0, the only version
+  it reads. Functions named in the pickle become inert placeholders, and it runs
+  inside the browser's sandbox, which is far better tested than this tool. When it
+  saves a ZIP, unsafe names are copied into it, so your unzip program must handle
+  them. The command-line version of the same project does not have the browser's
+  protection and does not check paths.
+- **RPAExtractorCSharp** never interprets the pickle, but does not check the file
+  names it finds.
+
+This comparison was made by the authors of this tool, which is new and has had no
+independent review. The other projects may have changed since. If something here
+is wrong or out of date, please open an issue.
 
 ## Code tour
 
