@@ -35,4 +35,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon='rpaextract_hardened.ico',    # drawn by make_icon.py
 )

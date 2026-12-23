@@ -204,6 +204,9 @@ attacks, and the VM limits the damage if something gets through.
   `read_index_pickle()`.
 - `make_test_samples.py`: builds archives, so it shows the format from the other
   side. Its hostile samples are harmless by design.
+- `make_icon.py`: draws `rpaextract_hardened.ico`, the icon of the `.exe`. Only
+  needed to change the drawing. Afterwards, rebuild with `pyinstaller --clean
+  rpaextract_hardened.spec`: without `--clean`, PyInstaller may keep the old icon.
 - `test_rpaextract_hardened.py`: automatic tests. Run them with
   `.\rpatool_venv\Scripts\python.exe -m unittest -v`
 
