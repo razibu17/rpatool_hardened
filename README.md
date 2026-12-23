@@ -6,9 +6,20 @@ The original [rpatool](https://codeberg.org/shiz/rpatool) is handy, but opening 
 hostile archive with it, even just to list the files, can run code on your PC.
 This is new code for the same format. It can read archives, not create them.
 
+## Download
+
+**[Download the latest version for Windows](https://github.com/razibu17/rpatool_hardened/releases/latest)**
+(64-bit): on that page, under "Assets", take `rpaextract_hardened.exe`. It is a
+single file that needs neither installation nor Python. Then drag `.rpa` files
+onto it, or use it in a terminal.
+
+The exe is not digitally signed, so Windows SmartScreen or an antivirus may warn
+about it. The release page gives its SHA-256 fingerprint. You can also run the
+Python script instead, as shown below: it does the same.
+
 ## Usage
 
-Only Python is needed, nothing to install. In PowerShell, from this folder:
+With the script, only Python is needed, nothing to install. In PowerShell, from this folder:
 
 ```powershell
 .\rpatool_venv\Scripts\python.exe rpaextract_hardened.py -t game.rpa              # test
@@ -34,8 +45,9 @@ If `rpatool_venv` is missing: `python -m venv rpatool_venv`
 
 ### Drag and drop (Windows)
 
-Build the `.exe` with `pyinstaller rpaextract_hardened.spec`. It appears in `dist`.
-Then drag one or more `.rpa` files onto it in Explorer:
+[Download the `.exe`](https://github.com/razibu17/rpatool_hardened/releases/latest),
+or build it yourself with `pyinstaller rpaextract_hardened.spec` (it appears in
+`dist`). Then drag one or more `.rpa` files onto it in Explorer:
 
 - Every check runs first. Then a window lists the `OK` archives and asks for
   confirmation. "No" is preselected. If no archive is `OK`, there is nothing to
