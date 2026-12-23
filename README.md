@@ -163,6 +163,8 @@ would not be enough.
   fill the memory.
 - **Disk filling:** thousands of entries can point to the same data, so a small
   archive extracts to a huge size.
+- **Freezing the tool:** thousands of files can share one long list of pieces, so
+  a small archive takes hours to read.
 
 ### Our approach: check everything, then write
 
@@ -183,7 +185,7 @@ would not be enough.
    Windows traps such as `NUL.txt`, `a.txt:hidden`, or `Cat.png` alongside
    `cat.png`. The `=` sign has no special meaning.
 4. **Set limits** on the index size (32 MB), the number of instructions, the
-   number of files and the total extracted size.
+   number of files, the number of pieces they are cut into and the total extracted size.
 5. **Write cautiously.** One bad entry blocks the whole archive before anything
    is written. The output folder must be new or empty, nothing is overwritten,
    and each final path is checked a second time.

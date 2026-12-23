@@ -280,6 +280,21 @@ class DamagedAndOversized(ToolTest):
         self.assert_refused(samples.build_archive(
             pickle.dumps(index, 2), bytes(rpa.MB), "2.0"), rpa.SUSPICIOUS, "disk-filling")
 
+    def test_shared_list_of_segments(self):
+        # Without a limit, this small file would mean 400 million segments.
+        segments = [(0, 0)] * 20_000
+        index = {f"{i}.bin": segments for i in range(20_000)}
+        content = samples.build_archive(pickle.dumps(index, 2), version="2.0")
+        self.assertLess(len(content), 200_000)
+        self.assert_refused(content, rpa.SUSPICIOUS, "pieces")
+
+    def test_segment_limit_is_exact(self):
+        index = {"a": [(0, 0)] * 6, "b": [(0, 0)] * 4}
+        path = self.write("a.rpa", samples.build_archive(pickle.dumps(index, 2), version="2.0"))
+        for limit, verdict in ((10, rpa.OK), (9, rpa.SUSPICIOUS)):
+            with mock.patch.object(rpa, "MAX_SEGMENTS", limit):
+                self.assertEqual(rpa.check_archive(path, rpa.GB).verdict, verdict)
+
     def test_max_gb(self):
         path = self.write("big.rpa", samples.build_normal_archive({"a": bytes(5000)}))
         code, printed = self.run_tool("-x", path, "-o", self.out, "--max-gb", "0.000001")

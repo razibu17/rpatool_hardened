@@ -72,6 +72,7 @@ MAX_HEADER_BYTES = 256            # the header is one short line
 MAX_INDEX_BYTES = 32 * MB         # size of the index once decompressed
 MAX_PICKLE_STEPS = 4_000_000      # number of pickle instructions
 MAX_FILES = 200_000               # files in one archive
+MAX_SEGMENTS = 1_000_000          # pieces of files, in the whole archive
 MAX_NAME_LENGTH = 1024            # characters in a complete file name
 MAX_PREFIX_BYTES = 256            # see "prefix" in read_entry()
 DEFAULT_MAX_GB = 20               # extracted size, can be changed with --max-gb
@@ -614,6 +615,15 @@ def check_archive(path, max_bytes):
             raise Problem(INVALID, "the index is not a dictionary")
         if len(index) > MAX_FILES:
             raise Problem(SUSPICIOUS, f"contains more than {MAX_FILES} files")
+
+        # A pickle can use the same list many times without storing it again. A
+        # tiny archive could then describe billions of pieces, and keep us busy
+        # for hours. So we count them all before looking at any of them.
+        segment_count = sum(len(segments) for segments in index.values()
+                            if type(segments) is list)
+        if segment_count > MAX_SEGMENTS:
+            raise Problem(SUSPICIOUS, f"its files are cut into more than {MAX_SEGMENTS} "
+                                      "pieces (possible attack to freeze this tool)")
 
         report.data_path = find_v1_data_file(path) if is_v1 else path
         data_size = os.path.getsize(report.data_path)
